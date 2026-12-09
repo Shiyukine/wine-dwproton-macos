@@ -592,6 +592,12 @@ static BOOL is_macos(void)
     return !strcmp( sysname, "Darwin" );
 }
 
+/* Set WINE_ALLOW_NV12=1 to expose NV12 output on macOS despite CW HACK 26265. */
+static BOOL nv12_allowed(void)
+{
+    return GetEnvironmentVariableA( "WINE_ALLOW_NV12", NULL, 0 ) != 0;
+}
+
 static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWORD id,
         DWORD index, IMFMediaType **type)
 {
@@ -606,7 +612,7 @@ static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWOR
         return MF_E_NO_MORE_TYPES;
 
     /* CW HACK 26265 */
-    if (is_macos() && IsEqualGUID(decoder->output_types[index], &MFVideoFormat_NV12))
+    if (is_macos() && !nv12_allowed() && IsEqualGUID(decoder->output_types[index], &MFVideoFormat_NV12))
     {
         WARN("Skipping NV12 output format\n");
         index++;
@@ -863,6 +869,10 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
     switch (message)
     {
     case MFT_MESSAGE_SET_D3D_MANAGER:
+        /* Experiment: WINE_NO_D3D_MANAGER=1 refuses the D3D manager on macOS so the caller falls back
+         * to system-memory output instead of D3D11 textures. */
+        if (param && is_macos() && GetEnvironmentVariableA( "WINE_NO_D3D_MANAGER", NULL, 0 ))
+            return E_NOTIMPL;
         if (FAILED(hr = IMFVideoSampleAllocatorEx_SetDirectXManager(decoder->allocator, (IUnknown *)param)))
             return hr;
 

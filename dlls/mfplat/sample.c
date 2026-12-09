@@ -1379,11 +1379,34 @@ static HRESULT sample_allocator_allocate_sample(struct sample_allocator *allocat
                 desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE | D3D11_CPU_ACCESS_READ;
             desc.MiscFlags = allocator->frame_desc.miscflags;
 
+            /* Experiment: D3DMetal rejects planar textures (NV12/P010) with RT/UAV/DS/CPU access.
+             * WINE_MF_PLANAR_SRV_ONLY=1 keeps only the shader-resource bind flag for those formats,
+             * WINE_MF_PLANAR_SRV_ONLY=2 additionally clears the misc (shared) flags. */
+            if (desc.Format == DXGI_FORMAT_NV12 || desc.Format == DXGI_FORMAT_P010)
+            {
+                char mode[8];
+
+                if (GetEnvironmentVariableA("WINE_MF_PLANAR_SRV_ONLY", mode, sizeof(mode)) && mode[0] != '0')
+                {
+                    desc.BindFlags &= D3D11_BIND_SHADER_RESOURCE;
+                    desc.CPUAccessFlags = 0;
+                    if (mode[0] == '2')
+                        desc.MiscFlags = 0;
+                }
+            }
+
+            TRACE("Creating texture format %u, %ux%u, usage %u, bind %#x, cpu %#x, misc %#x.\n", desc.Format,
+                    desc.Width, desc.Height, desc.Usage, desc.BindFlags, desc.CPUAccessFlags, desc.MiscFlags);
+
             if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(service->d3d11_device, &desc, NULL, &texture)))
             {
                 hr = MFCreateDXGISurfaceBuffer(&IID_ID3D11Texture2D, (IUnknown *)texture, 0, FALSE, &buffer);
                 ID3D11Texture2D_Release(texture);
             }
+            else
+                ERR("Failed to create texture, format %u, %ux%u, usage %u, bind %#x, cpu %#x, misc %#x, hr %#lx.\n",
+                        desc.Format, desc.Width, desc.Height, desc.Usage, desc.BindFlags, desc.CPUAccessFlags,
+                        desc.MiscFlags, hr);
         }
         else
         {
